@@ -79,9 +79,8 @@ typedef struct rsx_be_render_state {
     u32 depth_test, depth_write, depth_func;
     u32 cull_enable, cull_face, front_face;
     u32 color_mask;
-    /* Fields a newer backend reads. The v0.11 engine leaves them at zero, so
-     * a backend that honours them behaves exactly as before (target 0 only,
-     * no depth bounds/clamp). */
+    /* MRT and depth state consumed by the Vulkan backend. Depth clamp remains
+     * zero until the dispatcher models SET_ZMIN_MAX_CONTROL. */
     u32 color_mask_mrt, blend_mrt;  /* targets 1..3: mask nibbles / blend bits */
     u32 depth_bounds_test;
     u32 depth_clamp;
@@ -159,10 +158,9 @@ typedef struct rsx_draw_backend {
      * plus spirv-cross plus -newLibraryWithSource:, and the input layout with
      * it. 0 means the pair could not be built; the engine caches that.
      *
-     * `rt_count` is how many colour attachments the pass will have, and every
-     * one of them takes target A's blend and colour mask: a zero-initialised
-     * secondary attachment writes nothing at all, which would leave a
-     * deferred pass with only its first G-buffer plane. It is part of the
+     * `rt_count` is how many colour attachments the pass will have. Vulkan
+     * uses color_mask_mrt/blend_mrt for targets 1..3; the older Metal backend
+     * still applies target A's state to every attachment. It is part of the
      * engine's pipeline key, because a host API matches a pipeline's
      * attachments against the pass it is encoded in. */
     u32  (*pipeline_create)(void* user, const char* vs_hlsl, const char* ps_hlsl,
@@ -211,6 +209,10 @@ typedef struct rsx_draw_backend {
     void (*present)(void* user, u32 surface);
     void (*readback)(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
                      void* out, u32 out_pitch);
+    /* Optional dynamic depth bounds, sent before each draw as the raw guest
+     * floats. The enable is pipeline state (depth_bounds_test); changing only
+     * the interval must not create a new pipeline. NULL keeps legacy behavior. */
+    void (*set_depth_bounds)(void* user, float min, float max);
 } rsx_draw_backend;
 
 /* ---- the engine --------------------------------------------------------- */

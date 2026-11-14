@@ -86,6 +86,9 @@ typedef struct {
     u32 stencil_ref;
     u32 last_created_texture, last_created_color;
     u32 last_released;
+    int depth_bounds_calls;
+    float depth_bounds[2], draw_depth_bounds[2];
+    u32 pipeline_depth_bounds;
 } StubState;
 
 static StubState stub;
@@ -161,6 +164,7 @@ static u32 stub_pipeline_create(void* u, const char* vs, const char* ps,
     if (!vs || !ps || !*vs || !*ps) return 0;
     stub.n_pipeline_create++;
     stub.pipeline_rt_count = rt_count;
+    stub.pipeline_depth_bounds = rs->depth_bounds_test;
     return stub_handle();
 }
 
@@ -203,12 +207,21 @@ static void stub_scissor(void* u, u32 x, u32 y, u32 w, u32 h)
 
 static void stub_stencil_ref(void* u, u32 r) { (void)u; stub.stencil_ref = r; }
 
+static void stub_depth_bounds(void* u, float min, float max)
+{
+    (void)u;
+    stub.depth_bounds_calls++;
+    stub.depth_bounds[0] = min;
+    stub.depth_bounds[1] = max;
+}
+
 static void stub_draw(void* u, rsx_topology topology, const void* verts,
                       u32 count, u32 stride, const u32* indices,
                       u32 index_count)
 {
     (void)u; (void)indices;
     stub.n_draw++;
+    memcpy(stub.draw_depth_bounds, stub.depth_bounds, sizeof stub.draw_depth_bounds);
     memset(stub.draw_first_vertex, 0, sizeof stub.draw_first_vertex);
     if (verts && stride >= sizeof stub.draw_first_vertex)
         memcpy(stub.draw_first_vertex, verts, sizeof stub.draw_first_vertex);
@@ -273,6 +286,7 @@ static const rsx_draw_backend g_stub_backend = {
     .clear_depth_stencil = stub_clear_ds,
     .present = stub_present,
     .readback = stub_readback,
+    .set_depth_bounds = stub_depth_bounds,
 };
 
 /* ---- driving the engine -------------------------------------------------- */
@@ -931,6 +945,50 @@ static void test_custom_guest_mapping(void)
  * came from the stream rather than from the still-bound vertex array. */
 static u32 f32_bits(float f) { u32 u; memcpy(&u, &f, 4); return u; }
 
+static void test_depth_bounds(void)
+{
+    engine_up();
+    m(0x0380, 1);
+    m(0x0384, f32_bits(0.0f));
+    m(0x0388, f32_bits(0.5f));
+    draw_triangle();
+    CHECK(stub.pipeline_depth_bounds == 1, "depth-bounds enable reaches the pipeline");
+    CHECK(stub.depth_bounds_calls == 1 &&
+          stub.draw_depth_bounds[0] == 0.0f && stub.draw_depth_bounds[1] == 0.5f,
+          "bounds reach the backend before the first draw");
+
+    const int pipelines = stub.n_pipeline_create;
+    m(0x0384, f32_bits(0.5f));
+    m(0x0388, f32_bits(1.0f));
+    draw_triangle();
+    CHECK(stub.depth_bounds_calls == 2 &&
+          stub.draw_depth_bounds[0] == 0.5f && stub.draw_depth_bounds[1] == 1.0f,
+          "cached pipeline receives changed bounds before the next draw");
+    CHECK(stub.n_pipeline_create == pipelines, "changing bounds reuses the pipeline");
+
+    m(0x0384, f32_bits(-0.25f));
+    m(0x0388, f32_bits(1.25f));
+    draw_triangle();
+    CHECK(stub.draw_depth_bounds[0] == -0.25f && stub.draw_depth_bounds[1] == 1.25f,
+          "the engine leaves API-specific bounds clamping to the backend");
+
+    m(0x0380, 0);
+    draw_triangle();
+    CHECK(stub.n_pipeline_create == pipelines + 1 && stub.pipeline_depth_bounds == 0,
+          "disabling depth bounds selects a different pipeline");
+    engine_down();
+
+    /* Older backends have no callback; drawing must still work. */
+    engine_up();
+    rsx_draw_backend legacy = g_stub_backend;
+    legacy.set_depth_bounds = NULL;
+    rsx_draw_engine_set_backend(&legacy);
+    m(0x0380, 1);
+    draw_triangle();
+    CHECK(stub.n_draw == 1, "a backend without depth bounds still draws");
+    engine_down();
+}
+
 static void test_inline_array(void)
 {
     engine_up();
@@ -987,6 +1045,7 @@ int main(void)
     test_custom_guest_mapping();
     test_queued_flip_buffer();
     test_inline_array();
+    test_depth_bounds();
 
     free(vm_base);
     printf(g_failures ? "\n%d check(s) FAILED\n" : "\nall checks passed\n",

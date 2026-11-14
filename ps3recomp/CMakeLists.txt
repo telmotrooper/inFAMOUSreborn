@@ -417,6 +417,25 @@ endif()
 # ---------------------------------------------------------------------------
 if(PS3RECOMP_BUILD_TESTS)
     include(CTest)
+    # Pure engine checks use a recording backend and synthetic guest memory,
+    # so these exercise draw state even on hosts without a Vulkan GPU.
+    add_executable(test_rsx_draw_engine
+        libs/video/tests/test_rsx_draw_engine.c
+        libs/video/rsx_draw_engine.c
+        libs/video/rsx_dispatch.c
+        libs/video/rsx_texture_layout.c
+        libs/video/rsx_vertex_compact.c
+        libs/video/rsx_vertex_fetch.c
+        libs/video/rsx_vp_decompiler.c
+        libs/video/rsx_fp_decompiler.c)
+    target_include_directories(test_rsx_draw_engine PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/video"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    if(NOT WIN32)
+        target_link_libraries(test_rsx_draw_engine PRIVATE m)
+    endif()
+    add_test(NAME rsx_draw_engine COMMAND test_rsx_draw_engine)
+    set_tests_properties(rsx_draw_engine PROPERTIES LABELS "runtime;video" TIMEOUT 60)
     # sync_stress is written directly against the Win32 threading API
     # (WaitForMultipleObjects, joinable HANDLEs, Interlocked*, CRITICAL_SECTION).
     # Off Windows all of that comes from runtime/platform/win32_compat.h, so

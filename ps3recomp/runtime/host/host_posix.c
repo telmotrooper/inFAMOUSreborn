@@ -39,6 +39,7 @@
 #  define host_backend_color    rsx_metal_backend_debug_color
 #  define host_backend_center   rsx_metal_backend_readback_center
 #  define host_backend_guest_draws rsx_metal_backend_guest_draws
+#  define HOST_BACKEND_DEPTH_BOUNDS 0
 #elif defined(PS3RECOMP_RSX_VULKAN)
 /* Opt-in (-DPS3RECOMP_RSX_VULKAN=ON): the Linux hardware backend. Same
  * entry points and test hooks as the Metal and null backends. */
@@ -52,6 +53,7 @@
 #  define host_backend_color    rsx_vulkan_backend_debug_color
 #  define host_backend_center   rsx_vulkan_backend_readback_center
 #  define host_backend_guest_draws rsx_vulkan_backend_guest_draws
+#  define HOST_BACKEND_DEPTH_BOUNDS rsx_vulkan_backend_depth_bounds()
 #else
 #  include "rsx_null_backend.h"
 #  define HOST_BACKEND_NAME     "null (headless software)"
@@ -63,6 +65,7 @@
 #  define host_backend_color    rsx_null_backend_debug_color
 #  define host_backend_center   rsx_null_backend_readback_center
 #  define host_backend_guest_draws rsx_null_backend_guest_draws
+#  define HOST_BACKEND_DEPTH_BOUNDS 0
 #endif
 #include "rsx_test_programs.h"
 
@@ -390,6 +393,25 @@ static void upload_depth_triangles(void)
     for (int i = 0; i < 6; i++)
         for (int k = 0; k < 8; k++)
             guest_f32(IO_ADDR + ZVTX_OFFSET + (uint32_t)(i * 32 + k * 4), v[i][k]);
+}
+
+/* --depthbounds (adapted from upstream ps3recomp's host scene): red writes
+ * depth 0.25. Blue and green then have depth testing disabled: only the
+ * stored depth, not their own 0.75, is tested against the changing bounds. */
+#define BVTX_OFFSET (VTX_OFFSET + 0x7000u)
+static void upload_depth_bounds_triangles(void)
+{
+    static const float xy[3][2] = { {-1, -1}, {3, -1}, {-1, 3} };
+    static const float colors[3][4] = { {1, 0, 0, 1}, {0, 0, 1, 1}, {0, 1, 0, 1} };
+    for (u32 tri = 0; tri < 3; tri++)
+        for (u32 vertex = 0; vertex < 3; vertex++) {
+            const u32 ea = IO_ADDR + BVTX_OFFSET + (tri * 3 + vertex) * 32;
+            guest_f32(ea, xy[vertex][0]);
+            guest_f32(ea + 4, xy[vertex][1]);
+            guest_f32(ea + 8, tri == 0 ? 0.25f : 0.75f);
+            guest_f32(ea + 12, 1.0f);
+            for (u32 c = 0; c < 4; c++) guest_f32(ea + 16 + c * 4, colors[tri][c]);
+        }
 }
 
 /* --depthtex's first pass: one full-viewport triangle at DTEX_Z, drawn with
@@ -819,6 +841,36 @@ static void emit_depth_draw(void)
     emit(NV4097_SET_BEGIN_END, 0u);
 }
 
+static void emit_depth_bounds_draw(void)
+{
+    emit(NV4097_SET_VERTEX_DATA_ARRAY_OFFSET, VTX_MAIN(BVTX_OFFSET));
+    emit(NV4097_SET_VERTEX_DATA_ARRAY_FORMAT, VFMT(4, 32));
+    emit(NV4097_SET_VERTEX_DATA_ARRAY_OFFSET + 3 * 4, VTX_MAIN(BVTX_OFFSET + 16));
+    emit(NV4097_SET_VERTEX_DATA_ARRAY_FORMAT + 3 * 4, VFMT(4, 32));
+
+    emit(NV4097_SET_DEPTH_TEST_ENABLE, 1u);
+    emit(NV4097_SET_DEPTH_FUNC, 0x0201u);   /* LESS */
+    emit(NV4097_SET_DEPTH_MASK, 1u);
+    emit(0x0380u /* DEPTH_BOUNDS_TEST_ENABLE */, 0u);
+    emit(NV4097_SET_BEGIN_END, RSX_PRIMITIVE_TRIANGLES);
+    emit(NV4097_DRAW_ARRAYS, (3u - 1u) << 24);   /* red writes depth 0.25 */
+    emit(NV4097_SET_BEGIN_END, 0u);
+
+    emit(NV4097_SET_DEPTH_TEST_ENABLE, 0u);
+    emit(0x0380u, 1u);
+    emit(0x0384u /* DEPTH_BOUNDS_MIN */, 0x00000000u);   /* 0.0 */
+    emit(0x0388u /* DEPTH_BOUNDS_MAX */, 0x3F000000u);   /* 0.5 */
+    emit(NV4097_SET_BEGIN_END, RSX_PRIMITIVE_TRIANGLES);
+    emit(NV4097_DRAW_ARRAYS, 3u | ((3u - 1u) << 24));   /* blue must pass */
+    emit(NV4097_SET_BEGIN_END, 0u);
+    emit(0x0384u, 0x3F000000u);   /* 0.5 */
+    emit(0x0388u, 0x3F800000u);   /* 1.0 */
+    emit(NV4097_SET_BEGIN_END, RSX_PRIMITIVE_TRIANGLES);
+    emit(NV4097_DRAW_ARRAYS, 6u | ((3u - 1u) << 24));   /* green must fail */
+    emit(NV4097_SET_BEGIN_END, 0u);
+    emit(0x0380u, 0u);
+}
+
 /* The pentagon, then the quad strip over it. Both are fixed-function, so
  * every backend can run this mode. */
 static void emit_quad_draws(void)
@@ -851,7 +903,7 @@ static void submit_frame(int with_draw)
      * in front of it. */
     if (with_draw != 9 && with_draw != 10) {
         emit(NV4097_SET_COLOR_CLEAR_VALUE, CLEAR_ARGB);
-        if (with_draw == 4) {
+        if (with_draw == 4 || with_draw == 11) {
             /* CLEAR_SURFACE bits: 0x01 depth, 0x02 stencil, 0xF0 the four
              * colour channels. ZSTENCIL_CLEAR_VALUE is Z24S8, so 0xFFFFFF00
              * is depth 1.0 and stencil 0 -- the nv40 reset values, and what a
@@ -862,7 +914,8 @@ static void submit_frame(int with_draw)
             emit(NV4097_CLEAR_SURFACE,            0xF0u);
         }
     }
-    if (with_draw == 10)     emit_mrt_draws(0);
+    if (with_draw == 11)     emit_depth_bounds_draw();
+    else if (with_draw == 10) emit_mrt_draws(0);
     else if (with_draw == 9) emit_mrt_draws(1);
     else if (with_draw == 8) emit_depthtex_draws();
     else if (with_draw == 7) emit_quad_draws();
@@ -1091,6 +1144,7 @@ static const char* mode_flag_name(int mode)
     case 8:  return "--depthtex";
     case 9:  return "--mrt";
     case 10: return "--mrt-a";
+    case 11: return "--depthbounds";
     default: return "(mode)";
     }
 }
@@ -1161,6 +1215,7 @@ int main(int argc, char** argv)
          * target A, since a centre-pixel readback can only speak for one. */
         else if (strcmp(argv[i], "--mrt") == 0)   do_draw = 9;
         else if (strcmp(argv[i], "--mrt-a") == 0) do_draw = 10;
+        else if (strcmp(argv[i], "--depthbounds") == 0) do_draw = 11;
     }
     /* The guest-program modes, which a backend without a translator cannot
      * run. --depth and --quads are not among them: both are fixed-function. */
@@ -1179,6 +1234,12 @@ int main(int argc, char** argv)
         free(vm_base);
         return 1;
     }
+    if (do_draw == 11 && !HOST_BACKEND_DEPTH_BOUNDS) {
+        printf("[host] --depthbounds: skipped, no depth bounds test on this backend/device\n");
+        host_backend_shutdown();
+        free(vm_base);
+        return 77;
+    }
 
     /* Bring up the GCM context exactly as a guest's cellGcmInit would. */
     u32 ctx_out = host_alloc(4, 4);
@@ -1192,6 +1253,7 @@ int main(int argc, char** argv)
     if (do_draw == 2) { upload_texture(); upload_textured_quad(); }
     if (do_draw == 3) upload_shader_triangle();
     if (do_draw == 4) upload_depth_triangles();
+    if (do_draw == 11) upload_depth_bounds_triangles();
     if (do_draw == 5) { upload_mip_texture(); upload_mip_quad(); }
     /* --rtt draws both: the triangle into the surface, the quad out of it. */
     if (do_draw == 6) { upload_triangle(); upload_textured_quad(); upload_rtt_backing(); }
@@ -1262,7 +1324,8 @@ int main(int argc, char** argv)
          * here, and MRT_BACKING means the guest bytes behind the surface were
          * sampled instead of the surface itself.
          */
-        u32 want = (do_draw == 10) ? MRT_A_ARGB
+        u32 want = (do_draw == 11) ? 0xFF0000FFu   /* blue passed, green rejected */
+                 : (do_draw == 10) ? MRT_A_ARGB
                  : (do_draw == 9) ? MRT_B_ARGB
                  : (do_draw == 8) ? DTEX_ARGB     /* the sampled depth as a byte */
                  : (do_draw == 7) ? 0xFFFF0000u   /* the quad strip over the polygon */

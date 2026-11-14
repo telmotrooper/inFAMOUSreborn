@@ -3904,6 +3904,7 @@ static const rsx_draw_backend s_vk_engine_backend = {
     .clear_depth_stencil  = vk_eng_clear_depth_stencil,
     .present              = vk_eng_present,
     .readback             = vk_eng_readback,
+    .set_depth_bounds     = vk_eng_set_depth_bounds,
 };
 
 static rsx_backend s_vulkan_backend = {

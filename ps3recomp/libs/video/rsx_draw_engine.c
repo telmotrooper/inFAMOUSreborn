@@ -1530,6 +1530,16 @@ static void sink_end(void* user, const rsx_dispatch* r)
     /* Dynamic, and deliberately outside the pipeline key. */
     g.be->set_stencil_ref(g.be->user,
                           rsx_dsp_reg(&g.rsx, M_STENCIL_FUNC_REF) & 0xFFu);
+    /* Like the stencil reference, the interval is dynamic state: a lighting
+     * pass can change it without changing the shaders or pipeline. */
+    if (g.be->set_depth_bounds) {
+        const u32 lo = rsx_dsp_reg(&g.rsx, 0x0384);
+        const u32 hi = rsx_dsp_reg(&g.rsx, 0x0388);
+        float min, max;
+        memcpy(&min, &lo, sizeof min);
+        memcpy(&max, &hi, sizeof max);
+        g.be->set_depth_bounds(g.be->user, min, max);
+    }
 
     const u32 uploaded = indexed ? dc.n_verts : n_draw;
     g.be->draw(g.be->user, topology, dc.verts, uploaded, layout.stride,
