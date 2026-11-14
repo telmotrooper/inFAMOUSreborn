@@ -1039,9 +1039,10 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
         }
         frame_vert_account(state, count);
         ps3_ms("rsx:draw_arrays");
-        if (s_backend && s_backend->draw_arrays)
+        if (s_backend && s_backend->draw_arrays) {
             rsx_stencil_log(state);
             s_backend->draw_arrays(s_backend->userdata, state->primitive_type, first, count);
+        }
         return 0;
     }
 

@@ -79,6 +79,12 @@ typedef struct rsx_be_render_state {
     u32 depth_test, depth_write, depth_func;
     u32 cull_enable, cull_face, front_face;
     u32 color_mask;
+    /* Fields a newer backend reads. The v0.11 engine leaves them at zero, so
+     * a backend that honours them behaves exactly as before (target 0 only,
+     * no depth bounds/clamp). */
+    u32 color_mask_mrt, blend_mrt;  /* targets 1..3: mask nibbles / blend bits */
+    u32 depth_bounds_test;
+    u32 depth_clamp;
     u32 rt_fp16;                    /* the target is an FP16 HDR surface */
     u32 stencil_enable, stencil_two_sided;
     u32 s_func, s_func_mask, s_write_mask, s_fail, s_zfail, s_zpass;

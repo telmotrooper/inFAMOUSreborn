@@ -253,6 +253,15 @@ void rsx_draw_engine_decode_render_state(const rsx_dispatch* rsx,
      * (a depth-prime pass), and rsx_dispatch_init seeds the nv40 reset value
      * so never-written reads as all-on. */
     rs->color_mask  = rsx_dsp_reg(rsx, M_COLOR_MASK);
+    /* MRT targets 1..3: COLOR_MASK_MRT (0x0370) packs one A,R,G,B nibble per
+     * target at [4i..4i+3]; BLEND_ENABLE_MRT (0x036C) has one bit per target.
+     * Target 0 keeps color_mask/blend_enable above. A backend that ignores
+     * these still renders the target-0 path; one that honours them gets the
+     * extra attachments the title declared. */
+    rs->color_mask_mrt = rsx_dsp_reg(rsx, 0x0370);
+    rs->blend_mrt      = rsx_dsp_reg(rsx, 0x036C);
+    rs->depth_bounds_test = rsx_dsp_reg(rsx, 0x0380) & 1;
+    rs->depth_clamp = 0;   /* 0x1D78 is not modelled by this dispatcher yet */
     rs->stencil_enable    = rsx_dsp_reg(rsx, M_STENCIL_TEST_ENABLE) & 1;
     rs->stencil_two_sided = rsx_dsp_reg(rsx, M_TWO_SIDED_STENCIL) & 1;
     rs->s_func       = rsx_dsp_reg(rsx, M_STENCIL_FUNC);
@@ -291,6 +300,10 @@ u64 rsx_draw_engine_hash_render_state(const rsx_be_render_state* rs, u64 hash)
     ENG_HASH_FIELD(cull_face);
     ENG_HASH_FIELD(front_face);
     ENG_HASH_FIELD(color_mask);
+    ENG_HASH_FIELD(color_mask_mrt);
+    ENG_HASH_FIELD(blend_mrt);
+    ENG_HASH_FIELD(depth_bounds_test);
+    ENG_HASH_FIELD(depth_clamp);
     ENG_HASH_FIELD(rt_fp16);
     ENG_HASH_FIELD(stencil_enable);
     ENG_HASH_FIELD(stencil_two_sided);

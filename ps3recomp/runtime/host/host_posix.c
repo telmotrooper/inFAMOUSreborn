@@ -39,6 +39,19 @@
 #  define host_backend_color    rsx_metal_backend_debug_color
 #  define host_backend_center   rsx_metal_backend_readback_center
 #  define host_backend_guest_draws rsx_metal_backend_guest_draws
+#elif defined(PS3RECOMP_RSX_VULKAN)
+/* Opt-in (-DPS3RECOMP_RSX_VULKAN=ON): the Linux hardware backend. Same
+ * entry points and test hooks as the Metal and null backends. */
+#  include "rsx_vulkan_backend.h"
+#  define HOST_BACKEND_NAME     "Vulkan"
+#  define HOST_BACKEND_GUEST_SHADERS rsx_vulkan_backend_guest_programs()
+#  define host_backend_init     rsx_vulkan_backend_init
+#  define host_backend_shutdown rsx_vulkan_backend_shutdown
+#  define host_backend_pump     rsx_vulkan_backend_pump_messages
+#  define host_backend_present  rsx_vulkan_backend_present
+#  define host_backend_color    rsx_vulkan_backend_debug_color
+#  define host_backend_center   rsx_vulkan_backend_readback_center
+#  define host_backend_guest_draws rsx_vulkan_backend_guest_draws
 #else
 #  include "rsx_null_backend.h"
 #  define HOST_BACKEND_NAME     "null (headless software)"
@@ -636,6 +649,10 @@ static void emit_mrt_draws(int sample_b)
     emit(NV4097_SET_SURFACE_COLOR_TARGET,    CELL_GCM_SURFACE_TARGET_MRT1);
     emit(NV4097_SET_SURFACE_CLIP_HORIZONTAL, MRT_DIM << 16);
     emit(NV4097_SET_SURFACE_CLIP_VERTICAL,   MRT_DIM << 16);
+    /* Targets B..D take their colour mask from COLOR_MASK_MRT (0x0370), one
+     * A,R,G,B nibble each, not from COLOR_MASK, and it resets to 0: a title
+     * enables them with cellGcmSetColorMaskMrt, as this does for B. */
+    emit(0x0370u /* NV4097_SET_COLOR_MASK_MRT */, 0xF0u);
 
     /* Clear the set, which is one clear per target on both paths, before
      * anything draws into it. That is what a G-buffer pass does, and it is
