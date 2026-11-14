@@ -13,11 +13,15 @@ stage of Linux support and is deliberately headless by default:
   host harness's draw, texture, mip, render-to-texture, depth-texture and MRT
   scenes (with the guest's own shaders), and the port's smoke boot presents
   through Vulkan.
+- Depth-bounds testing forwards the guest's interval on every draw. The
+  `--depthbounds` host scene checks it on GPUs that expose Vulkan `depthBounds`;
+  an unsupported device exits with status 77 and a skip message.
 
 The Windows D3D12 backend is still the reference renderer. The Vulkan backend
 is the Linux hardware path and is being brought up against the same host
 harness; a retail game boot is the next milestone. Until it lands, the port's
-Windows-only UI overlay/trainer are compiled out.
+Windows-only overlay and trainer page are unavailable. Smoke builds disable
+the title-specific trainer with `PORT_BUILD_TRAINER=OFF`.
 
 ## Requirements
 
@@ -48,9 +52,9 @@ ctest --test-dir build-runtime --output-on-failure
 ./build-runtime/ps3recomp_boot_smoke build-runtime/smoke/smoke.elf
 ```
 
-The last two commands should print `PASS` (the host harness checks the clear
-colour and the presented pixel; the smoke title checks its 11 guest markers and
-`sys_process_exit`).
+The host harness should print `OK` for the clear colour and presented pixel.
+The smoke title should print `[smoke] PASS`, checking its 11 guest markers and
+`sys_process_exit`. CTest also runs the draw-engine state tests without a GPU.
 
 ## Build the Vulkan renderer
 
@@ -58,10 +62,11 @@ colour and the presented pixel; the smoke title checks its 11 guest markers and
 cmake -S ps3recomp -B build-vk -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DPS3RECOMP_RSX_VULKAN=ON
-cmake --build build-vk --target ps3recomp_host --parallel
+cmake --build build-vk --target ps3recomp_host ps3recomp_smoke_lift --parallel
 
 ./build-vk/ps3recomp_host --draw
 PS3RECOMP_VK_GUEST_PROGRAMS=1 ./build-vk/ps3recomp_host --tex
+PS3RECOMP_VK_GUEST_PROGRAMS=1 ./build-vk/ps3recomp_host --depthbounds
 ```
 
 Without a GPU, Mesa's lavapipe runs the same host scenes:
@@ -121,10 +126,10 @@ packaged yet. On Linux the supported way to produce the Windows binary today is
 the Proton setup in the separate Linux fork/PR; this branch is the native
 runtime work.
 
-Once the Vulkan backend lands, the real-game build will be the same
-`infamous-installer` pipeline with the Unix configure step, plus a Vulkan
-runtime. The dump used for development is the European release
-(`BCES00220`).
+Retail-game testing requires a decrypted European (`BCES00220`) game folder,
+or an ISO plus its matching disc key. An encrypted ISO without a key cannot be
+used to generate the game sources. No retail-game playability or performance
+claim follows from the synthetic tests above.
 
 ## What is different on Linux
 
@@ -132,10 +137,10 @@ runtime. The dump used for development is the European release
   `PS3RECOMP_RSX_VULKAN=ON`, Linux still builds and runs headless through the
   null backend.
 - The Win32 UI overlay (`rsx_ui_overlay.c`), the F10 trainer page and the raw
-  mouse path are Windows-only. The game's own menus, the SDL2 controller and
-  SDL2 audio work.
+  mouse path are Windows-only. SDL2 supplies the controller and audio
+  backends, but their behavior with the retail game has not been verified.
 - Native save/message dialogs fall back to the non-interactive behaviour
   already used by the runtime off Windows.
 - The runtime's write-watch vertex cache is inert; the D3D12 backend owns it.
-- `ps3_plug_lookup` has a weak fallback so a build without the WWS plugin lift
+- `spu_plug_lookup` has a weak fallback so a build without the WWS plugin lift
   still links.

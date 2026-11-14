@@ -3,7 +3,7 @@ name: Linux (native)
 # Native POSIX build of the toolkit and the port. This is the first stage of
 # Linux support: it compiles and runs the runtime, the host harness and the
 # port's runner against the synthetic smoke title -- no game data. The Vulkan
-# renderer is a later stage; today's Linux port falls back to the null backend.
+# job also checks the opt-in renderer against Mesa's software Vulkan driver.
 #
 # Windows keeps its own workflow; nothing here builds or changes D3D12.
 
@@ -125,9 +125,16 @@ jobs:
         run: |
           fail=0
           for m in --draw --depth --tex --quads --shader --mip --rtt \
-                   --depthtex --mrt --mrt-a; do
+                   --depthtex --mrt --mrt-a --depthbounds; do
             rc=0; ./build-vk/ps3recomp_host $m > run.log 2>&1 || rc=$?
             echo "::group::ps3recomp_host $m -> exit $rc"; cat run.log; echo "::endgroup::"
+            # depthBounds is an optional Vulkan device feature. A known
+            # unsupported device is a skip, not a passing pixel test.
+            if [ "$m" = "--depthbounds" ] && [ "$rc" -eq 77 ] \
+              && grep -q "skipped, no depth bounds test" run.log; then
+              echo "::notice::$m: skipped, device has no depthBounds support"
+              continue
+            fi
             [ "$rc" -eq 0 ] || { echo "::error::$m: exit $rc"; fail=1; }
             if grep -q "VUID" run.log; then
               echo "::error::$m: Vulkan validation messages"; fail=1
@@ -136,6 +143,15 @@ jobs:
               || { echo "::error::$m: not on the draw engine"; fail=1; }
             grep -q "MISMATCH" run.log \
               && { echo "::error::$m: pixel mismatch"; fail=1; }
+            if ! grep -q "presented pixel: .* OK" run.log; then
+              echo "::error::$m: no verified pixel"; fail=1
+            fi
+            case "$m" in
+              --tex|--shader|--mip|--rtt|--depthtex|--mrt|--mrt-a)
+                grep -q "draws through guest programs: [1-9][0-9]* OK" run.log \
+                  || { echo "::error::$m: no guest-program draws verified"; fail=1; }
+                ;;
+            esac
           done
           exit $fail
 
