@@ -1156,6 +1156,7 @@ static void uiov_draw_list(ID3D12GraphicsCommandList* cl, D3D12_CPU_DESCRIPTOR_H
 }
 
 #else  /* !_WIN32: no overlay; cellMsgDialog keeps its non-interactive behaviour */
+volatile int g_lodx_f5_off = 0;   /* No F5 toggle off Windows. */
 /* The game runner and cellPad read these even where the overlay does not
  * exist; keep the definitions so the port links and the settings menu's
  * frame-cap row still has a value. */

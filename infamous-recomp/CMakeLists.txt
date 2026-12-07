@@ -688,6 +688,13 @@ if(WIN32 AND MSVC AND PORT_CPU_CHECK)
     target_link_options(${PROJECT_NAME} PRIVATE "/ENTRY:v242b_entry")
 endif()
 
+# The generated WWS plugin uses Win32 timing and atomics for its counters.
+set(_wwsplug_source "${SPU_DIR}/wwsplug/spu_recomp.c")
+if(NOT WIN32 AND _wwsplug_source IN_LIST SPU_SOURCES)
+    set_property(SOURCE "${_wwsplug_source}" APPEND PROPERTY
+        COMPILE_OPTIONS -include "${PS3RECOMP_DIR}/runtime/platform/win32_compat.h")
+endif()
+
 # ---------------------------------------------------------------------------
 # Compiler-specific flags
 # ---------------------------------------------------------------------------

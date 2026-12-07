@@ -496,8 +496,9 @@ fn build(s: &Session, vars: &mut Vars) -> Result<PathBuf> {
     if configure.is_empty() || compile.is_empty() {
         bail!("the manifest has no build commands for this platform");
     }
-    // CMake reads backslashes in -D values as escapes; give it forward slashes.
     let mut bvars = vars.clone();
+    bvars.set("vulkan", if cfg!(target_os = "linux") { "ON" } else { "OFF" });
+    // CMake reads backslashes in -D values as escapes; give it forward slashes.
     if cfg!(windows) {
         for (_, v) in bvars.0.iter_mut() {
             *v = v.replace('\\', "/");

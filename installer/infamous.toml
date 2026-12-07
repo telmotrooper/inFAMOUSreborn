@@ -234,12 +234,13 @@ configure = ["{cmake}", "-S", "{port}", "-B", "{port}/build-install", "-G", "Nin
 compile = ["{cmake}", "--build", "{port}/build-install", "--parallel", "{build_jobs}"]
 exe = "{port}/build-install/inFamousRecomp.exe"
 log = "{port}/build-install.log"
-# Linux / macOS (null or Metal backend; for development).
+# Linux uses Vulkan; macOS keeps its Metal backend.
 configure_unix = ["{cmake}", "-S", "{port}", "-B", "{port}/build-install", "-G", "Ninja",
                   "-DCMAKE_MAKE_PROGRAM={ninja}",
                   "-DCMAKE_C_COMPILER={cc}", "-DCMAKE_CXX_COMPILER={cxx}",
                   "-DCMAKE_BUILD_TYPE=Release",
                   "-DPORT_PPU_REGCACHE=ON",
+                  "-DPS3RECOMP_RSX_VULKAN={vulkan}",
                   "-DPS3RECOMP_DIR={toolkit}",
                   "-DPython3_EXECUTABLE={python}"]
 compile_unix = ["{cmake}", "--build", "{port}/build-install", "--parallel", "{build_jobs}"]
