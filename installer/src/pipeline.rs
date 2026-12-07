@@ -296,6 +296,55 @@ pub fn patch_path(installer_dir: &Path, rel: &str) -> PathBuf {
     util::join_slash(&installer_dir.join("patches"), &format!("{rel}.patch"))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_lock_accepts_line_endings_from_another_host() {
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "infamous-lock-eol-{}-{timestamp}",
+            std::process::id()
+        ));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&root).unwrap();
+        let name = "generated.c";
+        let path = root.join(name);
+        let manifest = Manifest::parse(include_str!("../infamous.toml")).unwrap();
+        let base = b"first\r\nold\r\n";
+        let final_bytes = b"first\r\nnew\r\n";
+        let lock = Lock {
+            eboot: None,
+            files: vec![crate::lock::Entry {
+                path: name.into(),
+                base: Some(hash::sha256_hex(base)),
+                fin: Some(hash::sha256_hex(final_bytes)),
+            }],
+        };
+        let patch_path = patch_path(&root, name);
+        fs::create_dir_all(patch_path.parent().unwrap()).unwrap();
+        let (patch, _) = diff::make_patch(base, final_bytes, name, 3);
+        fs::write(patch_path, patch).unwrap();
+        fs::write(&path, b"first\nwrong\n").unwrap();
+        assert!(apply_lock(&manifest, &root, &root, &lock, &[]).is_err());
+        fs::write(&path, b"first\nold\n").unwrap();
+        let result = apply_lock(&manifest, &root, &root, &lock, &[]);
+        let output = fs::read(path).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        result.unwrap();
+        assert_eq!(output, final_bytes);
+    }
+}
+
 /// `tolerate`: globs of outputs of optional steps that failed; those files may be missing.
 pub fn apply_lock(
     m: &Manifest,
@@ -334,7 +383,28 @@ pub fn apply_lock(
                     util::warn(&format!("skipping {} (its optional step failed)", e.path));
                     continue;
                 }
-                if cur != *base {
+                let mut normalized = None;
+                if cur.is_some() && base.is_some() && cur != *base {
+                    // Text-mode generators use host line endings. Only accept a conversion
+                    // if it reproduces an exact hash from the lock.
+                    let bytes = fs::read(&p)?;
+                    for eol in [diff::Eol::Lf, diff::Eol::Crlf] {
+                        let converted = diff::convert_eol(&bytes, eol);
+                        let digest = hash::sha256_hex(&converted);
+                        if digest == *fin || Some(&digest) == base.as_ref() {
+                            normalized = Some((converted, digest));
+                            break;
+                        }
+                    }
+                }
+                let normalized_hash = normalized.as_ref().map(|(_, digest)| digest);
+                if normalized_hash == Some(fin) {
+                    let (bytes, _) = normalized.unwrap();
+                    util::write_file(&p, &bytes)?;
+                    same += 1;
+                    continue;
+                }
+                if cur != *base && normalized.is_none() {
                     problems.push(match (&cur, base) {
                         (None, _) => format!("missing      {}", e.path),
                         (Some(_), None) => format!("unexpected   {}", e.path),
@@ -342,7 +412,9 @@ pub fn apply_lock(
                     });
                     continue;
                 }
-                let old = if base.is_some() {
+                let old = if let Some((bytes, _)) = normalized {
+                    bytes
+                } else if base.is_some() {
                     fs::read(&p)?
                 } else {
                     Vec::new()
